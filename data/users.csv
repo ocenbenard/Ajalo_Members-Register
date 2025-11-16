@@ -1,0 +1,2 @@
+username,password_hash,role
+admin,$pbkdf2-sha256$29000$ay2FEGJMaQ2htBYixDgHYA$NA.PqDWc6CDiKbDH5wQW/g8/0JaXK0HjSHhSGAYNVm0,admin
