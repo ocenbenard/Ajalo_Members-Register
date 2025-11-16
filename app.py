@@ -2,7 +2,6 @@
 import os
 import io
 import uuid
-import base64
 from datetime import datetime
 
 import streamlit as st
@@ -10,9 +9,8 @@ import pandas as pd
 from PIL import Image
 from fpdf import FPDF
 from passlib.hash import pbkdf2_sha256
-from sqlalchemy import create_engine, Column, Integer, String, Boolean, Date, Text
+from sqlalchemy import create_engine, Column, Integer, String, Text
 from sqlalchemy.orm import declarative_base, sessionmaker
-from sqlalchemy.exc import OperationalError
 
 # ----------------------------
 # CONFIG
@@ -26,10 +24,10 @@ UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
-# DB: use DATABASE_URL (Heroku Postgres) if present, else use local sqlite
+# DB: use DATABASE_URL (Heroku Postgres) if present, else local SQLite
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if DATABASE_URL:
-    engine = create_engine(DATABASE_URL, connect_args={}, echo=False)
+    engine = create_engine(DATABASE_URL, echo=False)
 else:
     sqlite_path = os.path.join(DATA_DIR, "members.db")
     engine = create_engine(f"sqlite:///{sqlite_path}", echo=False, connect_args={"check_same_thread": False})
@@ -38,7 +36,7 @@ Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine)
 
 # ----------------------------
-# ORM Models
+# ORM MODELS
 # ----------------------------
 class User(Base):
     __tablename__ = "users"
@@ -66,15 +64,8 @@ class Member(Base):
 Base.metadata.create_all(bind=engine)
 
 # ----------------------------
-# Helpers: DB operations
+# DB HELPERS
 # ----------------------------
-def get_db():
-    session = SessionLocal()
-    try:
-        yield session
-    finally:
-        session.close()
-
 def get_user(session, username):
     return session.query(User).filter_by(username=username).first()
 
@@ -94,7 +85,6 @@ def verify_user_db(session, username, password):
     return pbkdf2_sha256.verify(password, user.password_hash)
 
 def add_member_db(session, data: dict):
-    # ensure unique member_id
     if "member_id" not in data or not data["member_id"]:
         data["member_id"] = str(uuid.uuid4())[:8]
     member = Member(**data)
@@ -123,7 +113,7 @@ def list_members_db(session):
     return session.query(Member).order_by(Member.id).all()
 
 # ----------------------------
-# File upload (local or S3)
+# PHOTO UPLOAD
 # ----------------------------
 USE_S3 = False
 AWS_S3_BUCKET = os.environ.get("AWS_S3_BUCKET")
@@ -132,16 +122,13 @@ AWS_SECRET = os.environ.get("AWS_SECRET_ACCESS_KEY")
 if AWS_S3_BUCKET and AWS_ACCESS_KEY and AWS_SECRET:
     USE_S3 = True
     import boto3
-    s3_client = boto3.client("s3",
-                             aws_access_key_id=AWS_ACCESS_KEY,
+    s3_client = boto3.client("s3", aws_access_key_id=AWS_ACCESS_KEY,
                              aws_secret_access_key=AWS_SECRET)
 
 def save_photo(file, filename):
-    # file: UploadedFile
     if USE_S3:
         s3_client.upload_fileobj(file, AWS_S3_BUCKET, filename, ExtraArgs={"ACL":"public-read"})
-        url = f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/{filename}"
-        return url
+        return f"https://{AWS_S3_BUCKET}.s3.amazonaws.com/{filename}"
     else:
         path = os.path.join(UPLOADS_DIR, filename)
         with open(path, "wb") as f:
@@ -149,23 +136,21 @@ def save_photo(file, filename):
         return path
 
 # ----------------------------
-# Authentication (session)
+# AUTHENTICATION
 # ----------------------------
 if "auth" not in st.session_state:
     st.session_state.auth = False
 if "username" not in st.session_state:
     st.session_state.username = None
 
-# Ensure at least one admin user exists (create default admin if DB empty)
+# Ensure default admin exists
 with SessionLocal() as session:
     if session.query(User).count() == 0:
-        # default admin
-        default_user = "admin"
-        default_pass = "12345"
-        create_user_db(session, default_user, default_pass, role="admin")
-        st.experimental_set_query_params()  # noop to ensure DB created
+        create_user_db(session, "admin", "12345", role="admin")
 
-# SIDEBAR: login / logout
+# ----------------------------
+# SIDEBAR LOGIN
+# ----------------------------
 with st.sidebar:
     st.markdown("### 🔐 Login")
     if not st.session_state.auth:
@@ -192,15 +177,14 @@ if not st.session_state.auth:
     st.stop()
 
 # ----------------------------
-# Main UI styling
+# MAIN UI
 # ----------------------------
-st.markdown(
-    """
-    <style>
-    .header {background: linear-gradient(90deg,#2b8aef,#06b6d4); padding:14px; border-radius:8px; color:white}
-    .card {background: white; padding:12px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.08)}
-    </style>
-    """, unsafe_allow_html=True)
+st.markdown("""
+<style>
+.header {background: linear-gradient(90deg,#2b8aef,#06b6d4); padding:14px; border-radius:8px; color:white}
+.card {background: white; padding:12px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.08)}
+</style>
+""", unsafe_allow_html=True)
 
 col1, col2 = st.columns([3,1])
 with col1:
@@ -210,7 +194,6 @@ with col2:
 
 st.write("")
 
-# Layout: three columns / tabs
 tab_add, tab_list, tab_manage, tab_users = st.tabs(["➕ Add", "📋 List / Filter", "✏️ Edit / Delete", "👥 Users"])
 
 # ----------------------------
@@ -301,116 +284,3 @@ with tab_list:
     # Export CSV
     csv = display_df.drop(columns=["pk"]).to_csv(index=False).encode("utf-8")
     st.download_button("Download CSV", data=csv, file_name="members.csv", mime="text/csv")
-
-    # Export Excel
-    def to_excel(df_in):
-        output = io.BytesIO()
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            df_in.drop(columns=["pk"]).to_excel(writer, index=False, sheet_name="Members")
-            writer.save()
-        processed_data = output.getvalue()
-        return processed_data
-
-    st.download_button("Export Excel (.xlsx)", data=to_excel(display_df), file_name="members.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-    # Show small photos if present for the filtered list (first 12)
-    if not display_df.empty:
-        st.markdown("### Thumbnails")
-        thumbs = display_df[["Photo","Name"]].dropna().head(12)
-        cols = st.columns(4)
-        for i, (_, row) in enumerate(thumbs.iterrows()):
-            try:
-                with cols[i % 4]:
-                    st.image(row["Photo"], width=150, caption=row["Name"])
-            except Exception:
-                pass
-
-# ----------------------------
-# TAB: Edit / Delete
-# ----------------------------
-with tab_manage:
-    st.header("Edit / Delete Member")
-    with SessionLocal() as session:
-        members = list_members_db(session)
-        if not members:
-            st.info("No members.")
-        else:
-            options = [f"{m.name} — {m.member_id}" for m in members]
-            choice = st.selectbox("Select member", options)
-            selected_pk = members[options.index(choice)].id
-            selected = session.query(Member).get(selected_pk)
-            with st.form("edit_form"):
-                e_name = st.text_input("Full name", selected.name)
-                e_age = st.number_input("Age", min_value=0, max_value=120, value=selected.age or 25)
-                e_phone = st.text_input("Phone", selected.phone)
-                e_email = st.text_input("Email", selected.email)
-                e_address = st.text_area("Address", selected.address)
-                e_gender = st.selectbox("Gender", ["Male","Female","Other"], index=["Male","Female","Other"].index(selected.gender if selected.gender in ["Male","Female","Other"] else "Other"))
-                e_marital = st.selectbox("Marital Status", ["Single","Married","Divorced"], index=["Single","Married","Divorced"].index(selected.marital_status if selected.marital_status in ["Single","Married","Divorced"] else "Single"))
-                e_sub = st.selectbox("Subscription Paid", ["Yes","No"], index=["Yes","No"].index(selected.subscription_paid if selected.subscription_paid in ["Yes","No"] else "No"))
-                new_photo = st.file_uploader("Replace Photo (optional)", type=["png","jpg","jpeg"])
-                btn_update = st.form_submit_button("Update")
-                btn_delete = st.form_submit_button("Delete", type="secondary")
-
-            if btn_update:
-                photo_path = selected.photo_path
-                if new_photo:
-                    filename = f"{selected.member_id}_{new_photo.name}"
-                    photo_path = save_photo(new_photo, filename)
-                updates = {
-                    "name": e_name,
-                    "age": int(e_age),
-                    "phone": e_phone,
-                    "email": e_email,
-                    "address": e_address,
-                    "gender": e_gender,
-                    "marital_status": e_marital,
-                    "subscription_paid": e_sub,
-                    "photo_path": photo_path
-                }
-                update_member_db(session, selected_pk, updates)
-                st.success("Updated")
-                st.experimental_rerun()
-
-            if btn_delete:
-                # delete photo file if local
-                if selected.photo_path and not USE_S3:
-                    try:
-                        os.remove(selected.photo_path)
-                    except Exception:
-                        pass
-                delete_member_db(session, selected_pk)
-                st.warning("Deleted")
-                st.experimental_rerun()
-
-# ----------------------------
-# TAB: Users (admin)
-# ----------------------------
-with tab_users:
-    st.header("User Management")
-    with SessionLocal() as session:
-        users = session.query(User).all()
-        us_df = pd.DataFrame([{"username": u.username, "role": u.role} for u in users])
-        st.table(us_df)
-
-        st.markdown("### Create user")
-        with st.form("create_user_form"):
-            new_username = st.text_input("Username")
-            new_password = st.text_input("Password", type="password")
-            new_role = st.selectbox("Role", ["user","admin"])
-            create = st.form_submit_button("Create")
-
-        if create:
-            if not new_username or not new_password:
-                st.error("Enter username & password")
-            else:
-                ok, msg = create_user_db(session, new_username, new_password, role=new_role)
-                if ok:
-                    st.success("User created")
-                    st.experimental_rerun()
-                else:
-                    st.error(msg)
-
-# Footer
-st.markdown("---")
-st.caption("AJALO Membership Register — improved UI • photo upload • Excel & Postgres support")
