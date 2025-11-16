@@ -24,6 +24,9 @@ UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
+# ----------------------------
+# DATABASE
+# ----------------------------
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if DATABASE_URL:
     engine = create_engine(DATABASE_URL, echo=False)
@@ -35,7 +38,7 @@ Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine)
 
 # ----------------------------
-# ORM Models
+# ORM MODELS
 # ----------------------------
 class User(Base):
     __tablename__ = "users"
@@ -62,15 +65,8 @@ class Member(Base):
 Base.metadata.create_all(bind=engine)
 
 # ----------------------------
-# DB helpers
+# DB HELPERS
 # ----------------------------
-def get_db():
-    session = SessionLocal()
-    try:
-        yield session
-    finally:
-        session.close()
-
 def get_user_db(session, username):
     return session.query(User).filter_by(username=username).first()
 
@@ -118,7 +114,7 @@ def list_members_db(session):
     return session.query(Member).order_by(Member.id).all()
 
 # ----------------------------
-# File upload
+# FILE UPLOAD
 # ----------------------------
 def save_photo(file, filename):
     path = os.path.join(UPLOADS_DIR, filename)
@@ -127,7 +123,7 @@ def save_photo(file, filename):
     return path
 
 # ----------------------------
-# Authentication (session)
+# AUTHENTICATION
 # ----------------------------
 if "auth" not in st.session_state:
     st.session_state.auth = False
@@ -139,7 +135,7 @@ with SessionLocal() as session:
     if session.query(User).count() == 0:
         create_user_db(session, "admin", "admin123", role="admin")
 
-# SIDEBAR: login/logout
+# SIDEBAR LOGIN
 with st.sidebar:
     st.markdown("### 🔐 Login")
     if not st.session_state.auth:
@@ -166,7 +162,7 @@ if not st.session_state.auth:
     st.stop()
 
 # ----------------------------
-# UI
+# UI HEADER
 # ----------------------------
 st.markdown(
     """
@@ -183,10 +179,14 @@ with col2:
     st.markdown(f"<div class='card'><b>Signed in</b><br>{st.session_state.username}</div>", unsafe_allow_html=True)
 
 st.write("")
+
+# ----------------------------
+# TABS
+# ----------------------------
 tab_add, tab_list, tab_manage, tab_users = st.tabs(["➕ Add", "📋 List / Filter", "✏️ Edit / Delete", "👥 Users"])
 
 # ----------------------------
-# Add Member
+# ADD MEMBER
 # ----------------------------
 with tab_add:
     st.header("Add Member")
@@ -227,11 +227,11 @@ with tab_add:
                 "photo_path": photo_path
             }
             add_member_db(session, new)
-            st.success("Member added successfully")
+            st.success("✅ Member added successfully")
             st.rerun()
 
 # ----------------------------
-# List / Filter / Export
+# LIST / FILTER / EXPORT
 # ----------------------------
 with tab_list:
     st.header("Member List — Filter & Export")
@@ -270,22 +270,19 @@ with tab_list:
 
     st.dataframe(display_df.drop(columns=["pk"]), use_container_width=True)
 
-    # Export CSV
     csv = display_df.drop(columns=["pk"]).to_csv(index=False).encode("utf-8")
     st.download_button("Download CSV", data=csv, file_name="members.csv", mime="text/csv")
 
-    # Export Excel
     def to_excel(df_in):
         output = io.BytesIO()
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
             df_in.drop(columns=["pk"]).to_excel(writer, index=False, sheet_name="Members")
         return output.getvalue()
 
-    st.download_button("Export Excel (.xlsx)", data=to_excel(display_df), file_name="members.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.download_button("Export Excel (.xlsx)", data=to_excel(display_df), file_name="members.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ----------------------------
-# Edit / Delete
+# EDIT / DELETE MEMBER
 # ----------------------------
 with tab_manage:
     st.header("Edit / Delete Member")
@@ -298,21 +295,28 @@ with tab_manage:
             choice = st.selectbox("Select member", options)
             selected_pk = members[options.index(choice)].id
             selected = session.query(Member).get(selected_pk)
+
+            st.markdown("### Current Photo")
+            if selected.photo_path:
+                st.image(selected.photo_path, width=150)
+            else:
+                st.info("No photo uploaded.")
+
             with st.form("edit_form"):
-                e_name = st.text_input("Full name", selected.name)
-                e_age = st.number_input("Age", min_value=0, max_value=120, value=selected.age or 25)
-                e_phone = st.text_input("Phone", selected.phone)
-                e_email = st.text_input("Email", selected.email)
-                e_address = st.text_area("Address", selected.address)
-                e_gender = st.selectbox("Gender", ["Male","Female","Other"],
-                                        index=["Male","Female","Other"].index(selected.gender if selected.gender in ["Male","Female","Other"] else "Other"))
-                e_marital = st.selectbox("Marital Status", ["Single","Married","Divorced"],
-                                         index=["Single","Married","Divorced"].index(selected.marital_status if selected.marital_status in ["Single","Married","Divorced"] else "Single"))
-                e_sub = st.selectbox("Subscription Paid", ["Yes","No"],
-                                     index=["Yes","No"].index(selected.subscription_paid if selected.subscription_paid in ["Yes","No"] else "No"))
-                new_photo = st.file_uploader("Replace Photo (optional)", type=["png","jpg","jpeg"])
-                btn_update = st.form_submit_button("Update")
-                btn_delete = st.form_submit_button("Delete", type="secondary")
+                c1, c2 = st.columns(2)
+                with c1:
+                    e_name = st.text_input("Full name", selected.name)
+                    e_age = st.number_input("Age", min_value=0, max_value=120, value=selected.age or 25)
+                    e_phone = st.text_input("Phone", selected.phone)
+                    e_email = st.text_input("Email", selected.email)
+                    e_gender = st.selectbox("Gender", ["Male","Female","Other"], index=["Male","Female","Other"].index(selected.gender if selected.gender in ["Male","Female","Other"] else "Other"))
+                with c2:
+                    e_address = st.text_area("Address", selected.address)
+                    e_marital = st.selectbox("Marital Status", ["Single","Married","Divorced"], index=["Single","Married","Divorced"].index(selected.marital_status if selected.marital_status in ["Single","Married","Divorced"] else "Single"))
+                    e_sub = st.selectbox("Subscription Paid", ["Yes","No"], index=["Yes","No"].index(selected.subscription_paid if selected.subscription_paid in ["Yes","No"] else "No"))
+                    new_photo = st.file_uploader("Replace Photo (optional)", type=["png","jpg","jpeg"])
+
+                btn_update, btn_delete = st.form_submit_buttons(["Update","Delete"])
 
             if btn_update:
                 photo_path = selected.photo_path
@@ -331,25 +335,27 @@ with tab_manage:
                     "photo_path": photo_path
                 }
                 update_member_db(session, selected_pk, updates)
-                st.success("Member updated successfully")
+                st.success("✅ Member updated successfully")
                 st.rerun()
 
             if btn_delete:
                 if selected.photo_path:
-                    try: os.remove(selected.photo_path)
-                    except Exception: pass
+                    try:
+                        os.remove(selected.photo_path)
+                    except Exception:
+                        pass
                 delete_member_db(session, selected_pk)
-                st.warning("Member deleted")
+                st.warning("⚠️ Member deleted")
                 st.rerun()
 
 # ----------------------------
-# User Management
+# USER MANAGEMENT
 # ----------------------------
 with tab_users:
     st.header("User Management")
     with SessionLocal() as session:
         users = session.query(User).all()
-        us_df = pd.DataFrame([{"username": u.username, "role": u.role} for u in users])
+        us_df = pd.DataFrame([{"Username": u.username, "Role": u.role} for u in users])
         st.table(us_df)
 
         st.markdown("### Create user")
@@ -357,18 +363,19 @@ with tab_users:
             new_username = st.text_input("Username")
             new_password = st.text_input("Password", type="password")
             new_role = st.selectbox("Role", ["user","admin"])
-            create = st.form_submit_button("Create")
+            create_btn = st.form_submit_button("Create")
 
-        if create:
+        if create_btn:
             if not new_username or not new_password:
-                st.error("Enter username & password")
+                st.error("❌ Enter username & password")
             else:
                 ok, msg = create_user_db(session, new_username, new_password, role=new_role)
                 if ok:
-                    st.success("User created")
+                    st.success("✅ User created successfully")
                     st.rerun()
                 else:
-                    st.error(msg)
+                    st.error(f"⚠️ {msg}")
 
+# Footer
 st.markdown("---")
-st.caption("AJALO Membership Register — improved UI • photo upload • Excel & Postgres support")
+st.caption("AJALO Membership Register — improved UI • photo upload • Excel & Heroku Postgres support")
